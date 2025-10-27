@@ -22,7 +22,7 @@ public class TransactionStatementHandlerTests
         _repository = Substitute.For<ITransactionRepository>();
         _validator = Substitute.For<IDtoValidator<TransactionStatementRequest>>();
 
-        _handler = new TransactionStatementHandler(_repository);
+        _handler = new TransactionStatementHandler(_repository, _validator);
     }
 
     [Fact]
@@ -37,12 +37,18 @@ public class TransactionStatementHandlerTests
         _validator.TryValidate(request)
             .Returns(ValidationResult.Failed("Store name is required"));
 
-        // Act & Assert
-        // Note: This will throw NullReferenceException because _validator is not injected in the constructor
-        // This test demonstrates a bug in the TransactionStatementHandler implementation
-        var act = async () => await _handler.HandleAsync(request, CancellationToken.None);
+        // Act
+        var result = await _handler.HandleAsync(request, CancellationToken.None);
 
-        await act.Should().ThrowAsync<NullReferenceException>();
+        // Assert
+        result.Succeeded.Should().BeFalse();
+        result.Status.Should().Be(RequestHandlerStatus.Unprocessable);
+        result.FailureDetails.Should().Contain(x => x.Description == "Store name is required");
+        await _repository.DidNotReceive().FindBy(
+            Arg.Any<string>(),
+            Arg.Any<DateTimeOffset>(),
+            Arg.Any<DateTimeOffset>(),
+            Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -54,6 +60,8 @@ public class TransactionStatementHandlerTests
             .WithValidPeriod()
             .Build();
 
+        _validator.TryValidate(request).Returns(ValidationResult.Success());
+
         _repository.FindBy(
                 request.StoreName,
                 request.StartDate,
@@ -61,11 +69,13 @@ public class TransactionStatementHandlerTests
                 Arg.Any<CancellationToken>())
             .Returns(Task.FromResult<IEnumerable<Transaction>>(null!));
 
-        // Act & Assert
-        // Note: This will throw NullReferenceException because _validator is not injected
-        var act = async () => await _handler.HandleAsync(request, CancellationToken.None);
+        // Act
+        var result = await _handler.HandleAsync(request, CancellationToken.None);
 
-        await act.Should().ThrowAsync<NullReferenceException>();
+        // Assert
+        result.Succeeded.Should().BeTrue();
+        result.Status.Should().Be(RequestHandlerStatus.NoContent);
+        result.Value.Should().BeNull();
     }
 
     [Fact]
@@ -84,6 +94,8 @@ public class TransactionStatementHandlerTests
             CreditBuilder.New.WithAmountCNAB(15000m).Build()
         };
 
+        _validator.TryValidate(request).Returns(ValidationResult.Success());
+
         _repository.FindBy(
                 request.StoreName,
                 request.StartDate,
@@ -91,11 +103,16 @@ public class TransactionStatementHandlerTests
                 Arg.Any<CancellationToken>())
             .Returns(Task.FromResult<IEnumerable<Transaction>>(transactions));
 
-        // Act & Assert
-        // Note: This will throw NullReferenceException because _validator is not injected
-        var act = async () => await _handler.HandleAsync(request, CancellationToken.None);
+        // Act
+        var result = await _handler.HandleAsync(request, CancellationToken.None);
 
-        await act.Should().ThrowAsync<NullReferenceException>();
+        // Assert
+        result.Succeeded.Should().BeTrue();
+        result.Status.Should().Be(RequestHandlerStatus.Success);
+        result.Value.Should().NotBeNull();
+        result.Value!.TotalTrsanctions.Should().Be(3);
+        result.Value.Transactions.Should().HaveCount(3);
+        result.Value.AccumulatedValue.Should().Be(300m); // (10000 + 5000 + 15000) / 100
     }
 
     [Fact]
@@ -114,6 +131,8 @@ public class TransactionStatementHandlerTests
             CreditBuilder.New.WithAmountCNAB(30025m).Build()   // 300.25
         };
 
+        _validator.TryValidate(request).Returns(ValidationResult.Success());
+
         _repository.FindBy(
                 request.StoreName,
                 request.StartDate,
@@ -121,11 +140,13 @@ public class TransactionStatementHandlerTests
                 Arg.Any<CancellationToken>())
             .Returns(Task.FromResult<IEnumerable<Transaction>>(transactions));
 
-        // Act & Assert
-        // Note: This will throw NullReferenceException because _validator is not injected
-        var act = async () => await _handler.HandleAsync(request, CancellationToken.None);
+        // Act
+        var result = await _handler.HandleAsync(request, CancellationToken.None);
 
-        await act.Should().ThrowAsync<NullReferenceException>();
+        // Assert
+        result.Succeeded.Should().BeTrue();
+        result.Value.Should().NotBeNull();
+        result.Value!.AccumulatedValue.Should().Be(601.50m); // 100.50 + 200.75 + 300.25
     }
 
     [Fact]
@@ -142,6 +163,8 @@ public class TransactionStatementHandlerTests
             SaleBuilder.New.WithAmountCNAB(10000m).Build()
         };
 
+        _validator.TryValidate(request).Returns(ValidationResult.Success());
+
         _repository.FindBy(
                 request.StoreName,
                 request.StartDate,
@@ -149,11 +172,15 @@ public class TransactionStatementHandlerTests
                 Arg.Any<CancellationToken>())
             .Returns(Task.FromResult<IEnumerable<Transaction>>(transactions));
 
-        // Act & Assert
-        // Note: This will throw NullReferenceException because _validator is not injected
-        var act = async () => await _handler.HandleAsync(request, CancellationToken.None);
+        // Act
+        var result = await _handler.HandleAsync(request, CancellationToken.None);
 
-        await act.Should().ThrowAsync<NullReferenceException>();
+        // Assert
+        result.Succeeded.Should().BeTrue();
+        result.Value.Should().NotBeNull();
+        result.Value!.TotalTrsanctions.Should().Be(1);
+        result.Value.Transactions.Should().HaveCount(1);
+        result.Value.AccumulatedValue.Should().Be(100m);
     }
 
     [Fact]
@@ -171,6 +198,8 @@ public class TransactionStatementHandlerTests
             DebitBuilder.New.WithZeroAmount().Build()
         };
 
+        _validator.TryValidate(request).Returns(ValidationResult.Success());
+
         _repository.FindBy(
                 request.StoreName,
                 request.StartDate,
@@ -178,9 +207,14 @@ public class TransactionStatementHandlerTests
                 Arg.Any<CancellationToken>())
             .Returns(Task.FromResult<IEnumerable<Transaction>>(transactions));
 
-        // Act & Assert
-        // Note: This will throw NullReferenceException because _validator is not injected
-        var act = async () => await _handler.HandleAsync<NullReferenceException>();
+        // Act
+        var result = await _handler.HandleAsync(request, CancellationToken.None);
+
+        // Assert
+        result.Succeeded.Should().BeTrue();
+        result.Value.Should().NotBeNull();
+        result.Value!.TotalTrsanctions.Should().Be(2);
+        result.Value.AccumulatedValue.Should().Be(0m);
     }
 
     [Fact]
@@ -193,8 +227,10 @@ public class TransactionStatementHandlerTests
             .Build();
 
         var transactions = Enumerable.Range(1, 1000)
-            .Select(_ => SaleBuilder.New.WithRandomData().Build() as Transaction)
+            .Select(_ => SaleBuilder.New.WithAmountCNAB(10000m).Build() as Transaction)
             .ToList();
+
+        _validator.TryValidate(request).Returns(ValidationResult.Success());
 
         _repository.FindBy(
                 request.StoreName,
@@ -203,11 +239,15 @@ public class TransactionStatementHandlerTests
                 Arg.Any<CancellationToken>())
             .Returns(Task.FromResult<IEnumerable<Transaction>>(transactions));
 
-        // Act & Assert
-        // Note: This will throw NullReferenceException because _validator is not injected
-        var act = async () => await _handler.HandleAsync(request, CancellationToken.None);
+        // Act
+        var result = await _handler.HandleAsync(request, CancellationToken.None);
 
-        await act.Should().ThrowAsync<NullReferenceException>();
+        // Assert
+        result.Succeeded.Should().BeTrue();
+        result.Value.Should().NotBeNull();
+        result.Value!.TotalTrsanctions.Should().Be(1000);
+        result.Value.Transactions.Should().HaveCount(1000);
+        result.Value.AccumulatedValue.Should().Be(100000m); // 1000 * 100
     }
 
     [Fact]
@@ -229,6 +269,8 @@ public class TransactionStatementHandlerTests
             SaleBuilder.New.Build()
         };
 
+        _validator.TryValidate(request).Returns(ValidationResult.Success());
+
         _repository.FindBy(
                 Arg.Any<string>(),
                 Arg.Any<DateTimeOffset>(),
@@ -236,11 +278,16 @@ public class TransactionStatementHandlerTests
                 Arg.Any<CancellationToken>())
             .Returns(Task.FromResult<IEnumerable<Transaction>>(transactions));
 
-        // Act & Assert
-        // Note: This will throw NullReferenceException because _validator is not injected
-        var act = async () => await _handler.HandleAsync(request, CancellationToken.None);
+        // Act
+        var result = await _handler.HandleAsync(request, CancellationToken.None);
 
-        await act.Should().ThrowAsync<NullReferenceException>();
+        // Assert
+        result.Succeeded.Should().BeTrue();
+        await _repository.Received(1).FindBy(
+            storeName,
+            startDate,
+            endDate,
+            Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -255,6 +302,8 @@ public class TransactionStatementHandlerTests
         var cancellationTokenSource = new CancellationTokenSource();
         cancellationTokenSource.Cancel();
 
+        _validator.TryValidate(request).Returns(ValidationResult.Success());
+
         _repository.FindBy(
                 Arg.Any<string>(),
                 Arg.Any<DateTimeOffset>(),
@@ -267,22 +316,33 @@ public class TransactionStatementHandlerTests
                 return new List<Transaction> { SaleBuilder.New.Build() };
             });
 
-        // Act & Assert
-        // Note: This will throw NullReferenceException because _validator is not injected
+        // Act
         var act = async () => await _handler.HandleAsync(request, cancellationTokenSource.Token);
 
-        await act.Should().ThrowAsync<NullReferenceException>();
+        // Assert
+        await act.Should().ThrowAsync<OperationCanceledException>();
     }
 
     [Fact]
     public void Constructor_WhenRepositoryIsNull_ShouldThrowArgumentNullException()
     {
         // Arrange & Act
-        var act = () => new TransactionStatementHandler(null!);
+        var act = () => new TransactionStatementHandler(null!, _validator);
 
         // Assert
         act.Should().Throw<ArgumentNullException>()
             .WithParameterName("repository");
+    }
+
+    [Fact]
+    public void Constructor_WhenValidatorIsNull_ShouldThrowArgumentNullException()
+    {
+        // Arrange & Act
+        var act = () => new TransactionStatementHandler(_repository, null!);
+
+        // Assert
+        act.Should().Throw<ArgumentNullException>()
+            .WithParameterName("validator");
     }
 
     [Fact]
@@ -303,6 +363,8 @@ public class TransactionStatementHandlerTests
             FundingBuilder.New.WithAmountCNAB(15000m).Build()
         };
 
+        _validator.TryValidate(request).Returns(ValidationResult.Success());
+
         _repository.FindBy(
                 request.StoreName,
                 request.StartDate,
@@ -310,11 +372,15 @@ public class TransactionStatementHandlerTests
                 Arg.Any<CancellationToken>())
             .Returns(Task.FromResult<IEnumerable<Transaction>>(transactions));
 
-        // Act & Assert
-        // Note: This will throw NullReferenceException because _validator is not injected
-        var act = async () => await _handler.HandleAsync(request, CancellationToken.None);
+        // Act
+        var result = await _handler.HandleAsync(request, CancellationToken.None);
 
-        await act.Should().ThrowAsync<NullReferenceException>();
+        // Assert
+        result.Succeeded.Should().BeTrue();
+        result.Value.Should().NotBeNull();
+        result.Value!.TotalTrsanctions.Should().Be(5);
+        result.Value.Transactions.Should().HaveCount(5);
+        result.Value.AccumulatedValue.Should().Be(500m); // (10000 + 5000 + 8000 + 12000 + 15000) / 100
     }
 
     [Fact]
@@ -335,6 +401,8 @@ public class TransactionStatementHandlerTests
             SaleBuilder.New.Build()
         };
 
+        _validator.TryValidate(request).Returns(ValidationResult.Success());
+
         _repository.FindBy(
                 request.StoreName,
                 request.StartDate,
@@ -342,10 +410,13 @@ public class TransactionStatementHandlerTests
                 Arg.Any<CancellationToken>())
             .Returns(Task.FromResult<IEnumerable<Transaction>>(transactions));
 
-        // Act & Assert
-        // Note: This will throw NullReferenceException because _validator is not injected
-        var act = async () => await _handler.HandleAsync(request, CancellationToken.None);
+        // Act
+        var result = await _handler.HandleAsync(request, CancellationToken.None);
 
-        await act.Should().ThrowAsync<NullReferenceException>();
+        // Assert
+        result.Succeeded.Should().BeTrue();
+        result.Value.Should().NotBeNull();
+        result.Value!.StartDate.Should().Be(startDate);
+        result.Value.EndDate.Should().Be(endDate);
     }
 }
